@@ -40,13 +40,16 @@ function ii_estados(): array
 /** Carpeta del logo de Kyros subido desde la pantalla (assets/uploads no va al repositorio). */
 function ii_dir_logos(): string { return dirname(__DIR__) . '/assets/uploads/informe'; }
 
-/** Logo de Kyros: el del repositorio si existe, si no el subido desde la pantalla. */
+/**
+ * Logo de Kyros: el subido desde la pantalla, si alguien lo cambió, y si no el
+ * del repositorio (assets/kyros-logo.png), que es el oficial.
+ */
 function ii_logo_kyros(): ?string
 {
+    foreach (glob(ii_dir_logos() . '/kyros-logo.*') ?: [] as $f) return $f;
     foreach (['assets/kyros-logo.png', 'assets/kyros-logo.jpg'] as $f) {
         if (is_file(dirname(__DIR__) . '/' . $f)) return dirname(__DIR__) . '/' . $f;
     }
-    foreach (glob(ii_dir_logos() . '/kyros-logo.*') ?: [] as $f) return $f;
     return null;
 }
 
