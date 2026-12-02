@@ -92,6 +92,9 @@ $h('Usuarios (usuario | correo | rol | super)');
 foreach (qAll("SELECT u.usuario, u.email, r.nombre rol, r.es_super FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.activo = 1 ORDER BY u.usuario") as $u) {
     echo '  · ' . $u['usuario'] . ' | ' . $mascara($u['email']) . ' | ' . $u['rol'] . ' | ' . $u['es_super'] . "\n";
 }
+echo "  usuarios por sucursal (sucursal | usuarios activos):\n";
+$filas("SELECT COALESCE(s.nombre,'(todas las sucursales)'), COUNT(*) FROM usuarios u LEFT JOIN sucursales s ON s.id = u.sucursal_id
+         WHERE u.activo = 1 GROUP BY s.id, s.nombre ORDER BY 1");
 $adm = qOne("SELECT password_hash FROM usuarios WHERE usuario = 'admin' AND activo = 1");
 $l('admin con la contraseña de fábrica', $adm ? password_verify('admin123', (string) $adm['password_hash']) : 'no hay usuario admin');
 $l('Resend configurado', function_exists('mail_configurado') && mail_configurado());
@@ -105,10 +108,18 @@ $l('… con existencia > 0 en alguna sucursal', qVal("SELECT COUNT(DISTINCT s.pr
 echo "  por marca (marca | productos | sin precio | sin costo | sin barras | sin categoría | sin movimientos):\n";
 $filas("SELECT m.nombre, COUNT(p.id),
                COALESCE(SUM(p.precio_venta <= 0),0), COALESCE(SUM(p.precio_compra <= 0),0),
-               COALESCE(SUM(p.codigo_barras IS NULL OR p.codigo_barras = ''),0), COALESCE(SUM(p.categoria_id IS NULL),0),
+               COALESCE(SUM(p.id IS NOT NULL AND (p.codigo_barras IS NULL OR p.codigo_barras = '')),0), COALESCE(SUM(p.id IS NOT NULL AND p.categoria_id IS NULL),0),
                COALESCE(SUM(p.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM movimientos_inventario x WHERE x.producto_id = p.id)),0)
           FROM marcas m LEFT JOIN productos p ON p.marca_id = m.id AND p.activo = 1 AND p.tipo = 'producto'
          WHERE m.activo = 1 GROUP BY m.id, m.nombre ORDER BY m.nombre");
+if ($col('productos', 'tienda_id') && $tab('tiendas')) {
+    echo "  productos por marca y tienda (marca | tienda | productos | sin movimientos ni existencia):\n";
+    $filas("SELECT COALESCE(m.nombre,'(sin marca)'), COALESCE(t.nombre,'(sin tienda)'), COUNT(*),
+                   COALESCE(SUM(NOT EXISTS (SELECT 1 FROM movimientos_inventario x WHERE x.producto_id = p.id)
+                                AND NOT EXISTS (SELECT 1 FROM inventario_stock s WHERE s.producto_id = p.id AND s.cantidad > 0)),0)
+              FROM productos p LEFT JOIN marcas m ON m.id = p.marca_id LEFT JOIN tiendas t ON t.id = p.tienda_id
+             WHERE p.activo = 1 AND p.tipo = 'producto' GROUP BY m.id, m.nombre, t.id, t.nombre ORDER BY 1, 2");
+}
 echo "  proveedores (nombre | rnc | tipo_id" . ($col('proveedores', 'pais_origen') ? ' | país' : '') . "):\n";
 $filas("SELECT nombre, COALESCE(rnc,''), tipo_id" . ($col('proveedores', 'pais_origen') ? ", COALESCE(pais_origen,'')" : '') . " FROM proveedores WHERE activo = 1 ORDER BY nombre");
 if ($col('monedas', 'venta_auto')) {
@@ -164,6 +175,9 @@ if (is_file(dirname(__DIR__) . '/includes/biotime.php')) {
     $l('BioTime configurado', function_exists('bioConfigurado') && bioConfigurado());
 }
 
+$h('Cambios de base de datos (Administración → Actualizar base de datos)');
+foreach (act_estado() as $p) foreach ($p['checks'] as $c) $l($c['nombre'], $c['ok'] ? 'aplicado' : 'FALTA');
+
 /* ============================================================ B */
 echo "\n################  B) LO QUE CONCLUYE EL INFORME  ################\n";
 $d = ii_diagnostico();
@@ -176,7 +190,7 @@ foreach ($d['areas'] as $a) {
 }
 $h('Por marca');
 foreach ($d['marcas'] as $m) {
-    printf("  [%s %s · %s productos%s\n", $pad($est[$m['estado']][0] . ']', 14), $m['nombre'], $m['productos'],
+    printf("  [%s %s · %s productos (%s sin la marca asignada)%s\n", $pad($est[$m['estado']][0] . ']', 14), $m['nombre'], $m['productos'], $m['sin_marca_asignada'],
         $m['pendientes'] ? "\n      " . implode("\n      ", $m['pendientes']) : '');
 }
 $c = $d['resumen']['conteo'];

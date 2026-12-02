@@ -125,7 +125,7 @@ layout_start('Informe de integración', 'Lo que ya tiene el sistema y lo que fal
   </div>
   <div class="overflow-x-auto">
     <table class="data-table">
-      <thead><tr><th>Marca</th><th class="text-right">Productos</th><th class="text-right">Sin precio</th><th class="text-right">Sin costo</th>
+      <thead><tr><th>Marca</th><th class="text-right">Productos</th><th class="text-right" title="En la tienda de la marca, pero sin la marca asignada">Sin marca asignada</th><th class="text-right">Sin precio</th><th class="text-right">Sin costo</th>
         <th class="text-right">Sin código de barras</th><th class="text-right">Sin categoría</th><th class="text-right" title="Productos a los que nunca se les ha registrado inventario">Sin existencia cargada</th>
         <th class="text-right">Ventas 12 meses</th><th>Estado</th></tr></thead>
       <tbody>
@@ -134,6 +134,7 @@ layout_start('Informe de integración', 'Lo que ya tiene el sistema y lo que fal
           <tr>
             <td class="font-semibold text-slate-700"><?= e($m['nombre']) ?></td>
             <td class="text-right tabular-nums"><?= ii_n($m['productos']) ?></td>
+            <td class="text-right tabular-nums"><?= $n($m['sin_marca_asignada']) ?></td>
             <td class="text-right tabular-nums"><?= $n($m['sin_precio']) ?></td>
             <td class="text-right tabular-nums"><?= $n($m['sin_costo']) ?></td>
             <td class="text-right tabular-nums"><?= $n($m['sin_barras']) ?></td>
@@ -143,7 +144,7 @@ layout_start('Informe de integración', 'Lo que ya tiene el sistema y lo que fal
             <td><?= $badge($m['estado']) ?></td>
           </tr>
         <?php endforeach; ?>
-        <?php if (!$d['marcas']): ?><tr><td colspan="9" class="text-center text-slate-400 py-6">No hay marcas registradas.</td></tr><?php endif; ?>
+        <?php if (!$d['marcas']): ?><tr><td colspan="10" class="text-center text-slate-400 py-6">No hay marcas registradas.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>
