@@ -83,6 +83,31 @@ function ii_es_demo(?string $v): bool
     return false;
 }
 
+/**
+ * Revisa campos de una fila y separa los vacíos de los que siguen con el dato
+ * de ejemplo del instalador: «falta» y «es de ejemplo» piden cosas distintas.
+ * @return array{faltan:string[], ejemplo:string[]}
+ */
+function ii_campos(array $fila, array $campos): array
+{
+    $r = ['faltan' => [], 'ejemplo' => []];
+    foreach ($campos as $col => $etiqueta) {
+        $v = trim((string) ($fila[$col] ?? ''));
+        if ($v === '') $r['faltan'][] = $etiqueta;
+        elseif (ii_es_demo($v)) $r['ejemplo'][] = $etiqueta;
+    }
+    return $r;
+}
+
+/** «Falta: a, b. De ejemplo: c.» */
+function ii_campos_txt(array $c): string
+{
+    $t = [];
+    if ($c['faltan'])  $t[] = 'falta ' . implode(', ', $c['faltan']);
+    if ($c['ejemplo']) $t[] = 'con dato de ejemplo: ' . implode(', ', $c['ejemplo']);
+    return implode('; ', $t);
+}
+
 function ii_rnc_valido(?string $rnc): bool
 {
     $d = preg_replace('/\D/', '', (string) $rnc);
@@ -156,13 +181,10 @@ function ii_area_empresa(): array
     $it[] = ii_item('RNC de la empresa', !ii_rnc_valido($rnc) || ii_es_demo($rnc) ? II_FALTA : II_OK,
         $rnc === '' ? 'Sin registrar.' : (ii_es_demo($rnc) ? "Sigue el RNC de ejemplo {$rnc}." : (ii_rnc_valido($rnc) ? $rnc : "«{$rnc}» no tiene 9 u 11 dígitos.")),
         'RNC de Importers TyE, S. A.', 'Contabilidad');
-    $faltan = [];
-    foreach (['direccion' => 'dirección', 'telefono' => 'teléfono', 'email' => 'correo'] as $c => $et) {
-        $v = trim((string) ($e[$c] ?? ''));
-        if ($v === '' || ii_es_demo($v)) $faltan[] = $et;
-    }
-    $it[] = ii_item('Dirección, teléfono y correo', $faltan ? (count($faltan) === 3 ? II_FALTA : II_PARCIAL) : II_OK,
-        $faltan ? 'Falta o es de ejemplo: ' . implode(', ', $faltan) . '.' : 'Completos.',
+    $cc = ii_campos($e, ['direccion' => 'dirección', 'telefono' => 'teléfono', 'email' => 'correo']);
+    $malos = count($cc['faltan']) + count($cc['ejemplo']);
+    $it[] = ii_item('Dirección, teléfono y correo', $malos ? ($malos === 3 ? II_FALTA : II_PARCIAL) : II_OK,
+        $malos ? ucfirst(ii_campos_txt($cc)) . '.' : 'Completos.',
         'Domicilio fiscal, teléfono y correo general de la empresa.', 'Dirección');
     $logo = (string) ($e['logo'] ?? '');
     $it[] = ii_item('Logo de la empresa', $logo !== '' ? II_OK : II_PARCIAL,
@@ -193,23 +215,25 @@ function ii_area_contabilidad(): array
         'Catálogo completo en Excel: código, nombre, tipo (activo, pasivo, capital, ingreso, costo, gasto), naturaleza y nivel. Indicar el software contable que usa el contador, para exportar en su formato.',
         'Contabilidad');
     $it[] = ii_item('Cuentas para cada asiento automático', II_FALTA,
-        'Hay que asignar una cuenta del catálogo a: Efectivo y bancos, Cuentas por cobrar, Inventario de mercancías, Ingresos por ventas, Devoluciones sobre ventas, ITBIS por pagar, ITBIS adelantado, Costo de ventas, Cuentas por pagar, Nómina y TSS.',
+        'El libro diario usa estas cuentas, que necesitan su código: Efectivo y bancos, Cuentas por cobrar, Inventario de mercancías, Ingresos por ventas, Devoluciones sobre ventas, ITBIS por pagar, ITBIS adelantado, Costo de ventas y Cuentas por pagar; y una cuenta por cada categoría de ingreso y gasto (nómina, TSS, alquiler…).',
         'Tabla «concepto del sistema → código de cuenta», validada por el contador.', 'Contabilidad');
     $it[] = ii_item('Resultados por marca (centros de costo)', II_CONFIRMAR,
         'El sistema ya separa ventas, costos y márgenes por marca y por tienda.',
         'Confirmar si la contabilidad lleva cada marca como centro de costo y con qué códigos, para que los asientos salgan separados.', 'Contabilidad');
 
     $cats = qAll("SELECT tipo, nombre FROM categorias_financieras WHERE activo = 1 ORDER BY tipo, nombre");
+    $ing = array_column(array_filter($cats, fn($c) => $c['tipo'] === 'ingreso'), 'nombre');
+    $gas = array_column(array_filter($cats, fn($c) => $c['tipo'] !== 'ingreso'), 'nombre');
     $it[] = ii_item('Categorías de ingresos y gastos', $cats ? II_CONFIRMAR : II_FALTA,
-        $cats ? count($cats) . ' categorías activas: ' . ii_lista(array_column($cats, 'nombre'), 8) . '.' : 'No hay categorías.',
+        $cats ? count($ing) . ' de ingreso (' . ii_lista($ing, 4) . ') y ' . count($gas) . ' de gasto (' . ii_lista($gas, 6) . ').' : 'No hay categorías.',
         'Que el contador confirme que estas categorías cuadran con su catálogo, y la cuenta de cada una.', 'Contabilidad');
 
     $cuentas = qAll("SELECT nombre, tipo, saldo_inicial FROM cuentas_financieras WHERE activo = 1 ORDER BY tipo, nombre");
     $bancos = array_filter($cuentas, fn($c) => $c['tipo'] !== 'efectivo');
-    $demoBanco = array_filter($cuentas, fn($c) => $c['nombre'] === 'Banco Popular' && (float) $c['saldo_inicial'] == 0.0);
-    $it[] = ii_item('Cuentas de banco y caja', !$bancos ? II_FALTA : ($demoBanco ? II_PARCIAL : II_CONFIRMAR),
+    $sinSaldo = array_column(array_filter($bancos, fn($c) => (float) $c['saldo_inicial'] == 0.0), 'nombre');
+    $it[] = ii_item('Cuentas de banco y caja', !$bancos ? II_FALTA : II_CONFIRMAR,
         count($cuentas) . ' cuenta(s): ' . ii_lista(array_map(fn($c) => $c['nombre'] . ' (' . $c['tipo'] . ')', $cuentas), 8) . '.'
-        . ($demoBanco ? ' «Banco Popular» es la de ejemplo del instalador.' : ''),
+        . ($sinSaldo ? ' Sin saldo inicial: ' . ii_lista($sinSaldo) . '.' : ''),
         'Cada cuenta bancaria real: banco, número, moneda y saldo a la fecha de arranque.', 'Contabilidad');
 
     $it[] = ii_item('Saldos de apertura', II_CONFIRMAR,
@@ -332,12 +356,10 @@ function ii_area_operacion(): array
     $suc = qAll("SELECT * FROM sucursales WHERE activo = 1 ORDER BY nombre");
     $incompletas = [];
     foreach ($suc as $s) {
-        $f = [];
-        foreach (['direccion' => 'dirección', 'telefono' => 'teléfono', 'encargado' => 'encargado'] as $c => $et) {
-            if (trim((string) ($s[$c] ?? '')) === '' || ii_es_demo($s[$c] ?? '')) $f[] = $et;
-        }
-        if (array_key_exists('ecf_provincia', $s) && trim((string) $s['ecf_provincia']) === '') $f[] = 'provincia/municipio (e-CF)';
-        if ($f) $incompletas[] = $s['nombre'] . ' (' . implode(', ', $f) . ')';
+        $campos = ['direccion' => 'dirección', 'telefono' => 'teléfono', 'encargado' => 'encargada'];
+        if (array_key_exists('ecf_provincia', $s)) $campos['ecf_provincia'] = 'provincia/municipio del e-CF';
+        $cc = ii_campos($s, $campos);
+        if ($cc['faltan'] || $cc['ejemplo']) $incompletas[] = $s['nombre'] . ' (' . ii_campos_txt($cc) . ')';
     }
     $it[] = ii_item('Sucursales', !$suc ? II_FALTA : ($incompletas ? II_PARCIAL : II_OK),
         count($suc) . ' sucursal(es) activa(s).' . ($incompletas ? ' Incompletas: ' . ii_lista($incompletas, 4) . '.' : ''),
@@ -364,12 +386,15 @@ function ii_area_operacion(): array
     }
 
     $correo = function_exists('mail_configurado') && mail_configurado();
-    $it[] = ii_item('Correo saliente (Resend)', $correo ? II_CONFIRMAR : II_FALTA,
+    $it[] = ii_item('Correo saliente (Resend)', $correo ? II_OK : II_FALTA,
         $correo ? 'Configurado. Remitente: ' . MAIL_FROM . '.' : 'Sin configurar: no salen códigos de acceso, facturas por correo ni campañas.',
         'Dominio de correo verificado en Resend y la dirección remitente que se quiere usar.', 'Administración del sistema');
-    $it[] = ii_item('Dirección web del sistema', (defined('APP_URL') && APP_URL !== '') ? II_OK : II_PARCIAL,
-        (defined('APP_URL') && APP_URL !== '') ? APP_URL : 'APP_URL vacío: los enlaces de los correos programados pueden salir rotos.',
-        'Confirmar el dominio definitivo (con HTTPS).', 'Administración del sistema');
+    // Los enlaces de los correos salen del dominio de la petición; bajo cron no
+    // hay petición y se toman de APP_PUBLIC_URL (ver mkt_url_abs()).
+    $publica = trim((string) getenv('APP_PUBLIC_URL'));
+    $it[] = ii_item('Dirección web para correos programados', $publica !== '' ? II_OK : II_CONFIRMAR,
+        $publica !== '' ? $publica : 'Los correos enviados desde una pantalla llevan bien sus enlaces. Los que salen por cron (campañas programadas) necesitan la variable APP_PUBLIC_URL, que no está definida.',
+        'Solo si se usarán campañas programadas por cron: definir APP_PUBLIC_URL con el dominio (https://…).', 'Administración del sistema');
     return $it;
 }
 
@@ -383,17 +408,30 @@ function ii_area_catalogo(): array
         ii_n($tot) . ' productos activos' . ($sinMarca ? ', ' . ii_n($sinMarca) . ' sin marca.' : ', todos con marca.'),
         'Marca de cada producto (las métricas por marca dependen de esto).', 'Encargadas de marca');
 
-    $sinStock = (int) qVal("SELECT COUNT(*) FROM productos p WHERE p.activo = 1 AND p.tipo = 'producto'
+    // «Nunca cargado» (ni un movimiento en el kárdex) es información que falta;
+    // «agotado» (tuvo y se vendió) es operación normal y no se cuenta como pendiente.
+    $nunca = (int) qVal("SELECT COUNT(*) FROM productos p WHERE p.activo = 1 AND p.tipo = 'producto'
+                           AND NOT EXISTS (SELECT 1 FROM movimientos_inventario m WHERE m.producto_id = p.id)");
+    $agotados = (int) qVal("SELECT COUNT(*) FROM productos p WHERE p.activo = 1 AND p.tipo = 'producto'
+                              AND EXISTS (SELECT 1 FROM movimientos_inventario m WHERE m.producto_id = p.id)
                               AND NOT EXISTS (SELECT 1 FROM inventario_stock s WHERE s.producto_id = p.id AND s.cantidad > 0)");
-    $it[] = ii_item('Inventario inicial', $tot === 0 ? II_FALTA : ($sinStock > 0.5 * $tot ? II_FALTA : ($sinStock ? II_PARCIAL : II_OK)),
-        $tot ? ii_n($sinStock) . ' de ' . ii_n($tot) . ' productos sin existencia en ninguna sucursal.' : 'Sin productos.',
+    $it[] = ii_item('Inventario inicial', $tot === 0 ? II_FALTA : ($nunca > 0.5 * $tot ? II_FALTA : ($nunca ? II_PARCIAL : II_OK)),
+        $tot ? ii_n($nunca) . ' de ' . ii_n($tot) . ' productos nunca han tenido existencia cargada'
+               . ($agotados ? '; además ' . ii_n($agotados) . ' están agotados (eso es operación, no falta de datos).' : '.') : 'Sin productos.',
         'Conteo físico de arranque por sucursal (el sistema tiene «Conteo físico» para hacerlo con el teléfono).', 'Operaciones');
 
-    $prov = qAll("SELECT nombre, rnc FROM proveedores WHERE activo = 1");
-    $provMal = array_column(array_filter($prov, fn($p) => !ii_rnc_valido($p['rnc']) || ii_es_demo($p['nombre'])), 'nombre');
     $provExtranjero = ii_col('proveedores', 'pais_origen');
+    $prov = qAll("SELECT nombre, rnc, tipo_id" . ($provExtranjero ? ', pais_origen' : '') . " FROM proveedores WHERE activo = 1");
+    // Una casa matriz del exterior no tiene RNC: solo se le pide al proveedor local.
+    $esLocal = fn($p) => !$provExtranjero || trim((string) ($p['pais_origen'] ?? '')) === ''
+        || preg_match('/dominicana|^rd$|^do$/i', trim((string) $p['pais_origen']));
+    $provDemo = array_column(array_filter($prov, fn($p) => ii_es_demo($p['nombre'])), 'nombre');
+    $provSinRnc = array_column(array_filter($prov, fn($p) => !ii_es_demo($p['nombre'])
+        && $esLocal($p) && (int) ($p['tipo_id'] ?? 1) !== 3 && !ii_rnc_valido($p['rnc'])), 'nombre');
+    $provMal = array_merge($provDemo, $provSinRnc);
     $it[] = ii_item('Proveedores', !$prov ? II_FALTA : ($provMal ? II_PARCIAL : II_OK),
-        count($prov) . ' proveedor(es).' . ($provMal ? ' Sin RNC válido o de ejemplo: ' . ii_lista($provMal) . '.' : ''),
+        count($prov) . ' proveedor(es).' . ($provDemo ? ' De ejemplo del instalador: ' . ii_lista($provDemo) . '.' : '')
+        . ($provSinRnc ? ' Locales sin RNC válido: ' . ii_lista($provSinRnc) . '.' : ''),
         'Proveedores locales con RNC (para el 606) y casas matrices del exterior' . ($provExtranjero ? ' con su país' : '') . ', condiciones de crédito y moneda.',
         'Contabilidad');
 
@@ -434,7 +472,7 @@ function ii_area_comercial(): array
 
     $ly0 = (date('Y') - 1) . '-01-01';
     $ly1 = (date('Y') - 1) . '-12-31';
-    $ventasLy = (int) qVal("SELECT COUNT(*) FROM ventas WHERE estado = 'completada' AND fecha BETWEEN ? AND ?", [$ly0 . ' 00:00:00', $ly1 . ' 23:59:59']);
+    $ventasLy = (int) qVal("SELECT COUNT(*) FROM ventas WHERE estado <> 'anulada' AND fecha BETWEEN ? AND ?", [$ly0 . ' 00:00:00', $ly1 . ' 23:59:59']);
     $it[] = ii_item('Ventas del año anterior (' . (date('Y') - 1) . ')', $ventasLy > 0 ? II_OK : II_FALTA,
         $ventasLy > 0 ? ii_n($ventasLy) . ' ventas cargadas: «Año contra año» y el Promotion Cockpit pueden comparar.' : 'No hay ventas del año pasado: los comparativos contra el año anterior salen vacíos.',
         'Ventas del año anterior por marca, tienda y mes (o por ticket si se tiene), en Excel.', 'Dirección');
@@ -484,14 +522,14 @@ function ii_area_rrhh(): array
                       COALESCE(SUM(fecha_ingreso IS NULL), 0) sin_ingreso,
                       COALESCE(SUM(departamento_id IS NULL), 0) sin_depto,
                       COALESCE(SUM(metodo_pago = 'transferencia' AND (cuenta_bancaria IS NULL OR cuenta_bancaria = '')), 0) sin_cuenta
-                 FROM empleados WHERE estado = 'activo'") ?: ['n' => 0];
+                 FROM empleados WHERE estado <> 'inactivo'") ?: ['n' => 0];
     $n = (int) $e['n'];
     $huecos = [];
     foreach (['sin_cedula' => 'cédula', 'sin_salario' => 'salario', 'sin_ingreso' => 'fecha de ingreso', 'sin_depto' => 'departamento', 'sin_cuenta' => 'cuenta bancaria'] as $c => $et) {
         if ((int) $e[$c] > 0) $huecos[] = ii_n($e[$c]) . ' sin ' . $et;
     }
     $it[] = ii_item('Ficha de empleados', $n === 0 ? II_FALTA : ($huecos ? II_PARCIAL : II_OK),
-        $n === 0 ? 'Sin empleados activos.' : ii_n($n) . ' empleados activos' . ($huecos ? '; ' . implode(', ', $huecos) . '.' : ', fichas completas.'),
+        $n === 0 ? 'Sin empleados en plantilla.' : ii_n($n) . ' empleados en plantilla' . ($huecos ? '; ' . implode(', ', $huecos) . '.' : ', fichas completas.'),
         'Por persona: cédula, fecha de ingreso, salario, departamento y puesto, sucursal, banco y número de cuenta para el pago.', 'Recursos Humanos');
 
     if (ii_col('tss_parametros', 'confirmado_at')) {
@@ -509,14 +547,18 @@ function ii_area_rrhh(): array
     if (ii_tab('feriados')) {
         $f = (int) qVal("SELECT COUNT(*) FROM feriados WHERE YEAR(fecha) = YEAR(CURDATE())");
         $it[] = ii_item('Feriados del año', $f ? II_OK : II_PARCIAL,
-            $f ? ii_n($f) . ' feriado(s) de ' . date('Y') . '.' : 'No se han generado los feriados del año (un clic en RR.HH. → Feriados).',
+            $f ? ii_n($f) . ' feriado(s) de ' . date('Y') . '.' : 'No se han generado los feriados de ' . date('Y') . ' (RR.HH. → Feriados → «Generar los de ' . date('Y') . '»).',
             'Confirmar si la empresa da días adicionales (además de los de ley).', 'Recursos Humanos');
     }
     $bio = false;
     if (is_file(__DIR__ . '/biotime.php')) { require_once __DIR__ . '/biotime.php'; $bio = function_exists('bioConfigurado') && bioConfigurado(); }
-    $sinCodigo = ii_col('empleados', 'biotime_emp_code') ? (int) qVal("SELECT COUNT(*) FROM empleados WHERE estado = 'activo' AND (biotime_emp_code IS NULL OR biotime_emp_code = '')") : $n;
-    $it[] = ii_item('Reloj biométrico (BioTime)', !$bio ? II_FALTA : ($sinCodigo ? II_PARCIAL : II_CONFIRMAR),
-        (!$bio ? 'Sin credenciales de BioTime en el servidor. ' : 'Conectado. ') . ii_n($sinCodigo) . ' empleado(s) sin su código del reloj. En el estudio inicial el reloj casi no se usaba.',
+    $sinCodigo = ii_col('empleados', 'biotime_emp_code') ? (int) qVal("SELECT COUNT(*) FROM empleados WHERE estado <> 'inactivo' AND (biotime_emp_code IS NULL OR biotime_emp_code = '')") : $n;
+    // Lo que de verdad dice si el reloj se usa: cuántas personas ponchan.
+    $uso = ii_tab('asistencia_marcas') ? qOne("SELECT COUNT(*) marcas, COUNT(DISTINCT emp_code) personas FROM asistencia_marcas
+                                               WHERE fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)") : null;
+    $it[] = ii_item('Reloj biométrico (BioTime)', !$bio ? II_FALTA : ($sinCodigo || !$uso || (int) $uso['personas'] < 0.5 * max(1, $n) ? II_PARCIAL : II_OK),
+        (!$bio ? 'Sin credenciales de BioTime en el servidor. ' : 'Conectado. ') . ii_n($sinCodigo) . ' empleado(s) sin su código del reloj.'
+        . ($uso ? ' Últimos 30 días: ' . ii_n($uso['marcas']) . ' marcas de ' . ii_n($uso['personas']) . ' persona(s), de ' . ii_n($n) . ' en plantilla.' : ''),
         'Que todo el personal ponche a diario y el código de cada persona en el reloj; sin eso la asistencia marcaría ausencias falsas.', 'Recursos Humanos');
     return $it;
 }
@@ -553,7 +595,7 @@ function ii_marcas(): array
                 COALESCE(SUM(p.precio_compra <= 0), 0) sin_costo,
                 COALESCE(SUM(p.codigo_barras IS NULL OR p.codigo_barras = ''), 0) sin_barras,
                 COALESCE(SUM(p.categoria_id IS NULL), 0) sin_categoria,
-                COALESCE(SUM(p.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM inventario_stock s WHERE s.producto_id = p.id AND s.cantidad > 0)), 0) sin_existencia,
+                COALESCE(SUM(p.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM movimientos_inventario mi WHERE mi.producto_id = p.id)), 0) sin_existencia,
                 " . ($seg ? "COALESCE(SUM(p.segmento IS NULL OR p.segmento = ''), 0)" : '0') . " sin_segmento,
                 " . ($mon ? "COALESCE(SUM(p.moneda_id IS NOT NULL), 0)" : '0') . " en_usd
            FROM marcas m
@@ -580,7 +622,7 @@ function ii_marcas(): array
             if ($f['sin_costo'] > 0)     $pend[] = 'Costo de ' . ii_n($f['sin_costo']) . ' producto(s) (sin costo no hay margen).';
             if ($f['sin_barras'] > 0)    $pend[] = 'Código de barras de ' . ii_n($f['sin_barras']) . ' producto(s) (o imprimir el interno desde el sistema).';
             if ($f['sin_categoria'] > 0) $pend[] = 'Categoría de ' . ii_n($f['sin_categoria']) . ' producto(s).';
-            if ($f['sin_existencia'] > 0) $pend[] = 'Existencia de ' . ii_n($f['sin_existencia']) . ' producto(s): conteo físico inicial.';
+            if ($f['sin_existencia'] > 0) $pend[] = 'Existencia inicial de ' . ii_n($f['sin_existencia']) . ' producto(s) que nunca se ha cargado: conteo físico.';
             if ($seg && $f['sin_segmento'] > 0 && (int) $f['sin_segmento'] < $n) $pend[] = 'Segmento y línea de ' . ii_n($f['sin_segmento']) . ' producto(s) (para el Promotion Cockpit).';
         }
         $v = $ventas[(int) $f['id']] ?? null;
@@ -627,7 +669,7 @@ function ii_sistema_en_numeros(): array
         'Productos activos'   => $v("SELECT COUNT(*) FROM productos WHERE activo = 1"),
         'Clientes'            => $v("SELECT COUNT(*) FROM clientes WHERE activo = 1 AND id <> 1"),
         'Usuarios'            => $v("SELECT COUNT(*) FROM usuarios WHERE activo = 1"),
-        'Empleados'           => ii_tab('empleados') ? $v("SELECT COUNT(*) FROM empleados WHERE estado = 'activo'") : 0,
+        'Empleados'           => ii_tab('empleados') ? $v("SELECT COUNT(*) FROM empleados WHERE estado <> 'inactivo'") : 0,
         'Ventas registradas'  => $v("SELECT COUNT(*) FROM ventas WHERE estado = 'completada'"),
         '_desde'              => $primera ? date('d/m/Y', strtotime((string) $primera)) : null,
         '_build'              => $build,
@@ -836,7 +878,7 @@ function ii_word(array $d): string
 
     /* ---------- 4. Por marca ---------- */
     $w->titulo1('4. Información pendiente por marca', true);
-    $w->parrafo('El catálogo de cada marca, medido producto por producto. Para el Promotion Cockpit y los comparativos, cada marca necesita además sus ventas del año anterior.');
+    $w->parrafo('El catálogo de cada marca, medido producto por producto. «Sin existencia cargada» cuenta los productos a los que nunca se les ha registrado inventario; un producto agotado no se cuenta como pendiente.');
     $filas = [];
     foreach ($d['marcas'] as $m) {
         $e = $est[$m['estado']];
@@ -847,7 +889,7 @@ function ii_word(array $d): string
     }
     if ($filas) {
         $w->tabla([['t' => 'Marca', 'w' => 1.6], ['t' => 'Productos', 'w' => 0.9], ['t' => 'Sin precio', 'w' => 0.85], ['t' => 'Sin costo', 'w' => 0.85],
-                   ['t' => 'Sin código de barras', 'w' => 0.95], ['t' => 'Sin categoría', 'w' => 0.9], ['t' => 'Sin existencia', 'w' => 0.9], ['t' => 'Estado', 'w' => 1.05]],
+                   ['t' => 'Sin código de barras', 'w' => 0.95], ['t' => 'Sin categoría', 'w' => 0.9], ['t' => 'Sin existencia cargada', 'w' => 0.95], ['t' => 'Estado', 'w' => 1.0]],
                   $filas, ['tam' => 8.5]);
     } else {
         $w->parrafo('No hay marcas registradas en el sistema.', ['i' => true]);

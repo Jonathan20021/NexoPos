@@ -126,7 +126,7 @@ layout_start('Informe de integración', 'Lo que ya tiene el sistema y lo que fal
   <div class="overflow-x-auto">
     <table class="data-table">
       <thead><tr><th>Marca</th><th class="text-right">Productos</th><th class="text-right">Sin precio</th><th class="text-right">Sin costo</th>
-        <th class="text-right">Sin código de barras</th><th class="text-right">Sin categoría</th><th class="text-right">Sin existencia</th>
+        <th class="text-right">Sin código de barras</th><th class="text-right">Sin categoría</th><th class="text-right" title="Productos a los que nunca se les ha registrado inventario">Sin existencia cargada</th>
         <th class="text-right">Ventas 12 meses</th><th>Estado</th></tr></thead>
       <tbody>
         <?php foreach ($d['marcas'] as $m):
