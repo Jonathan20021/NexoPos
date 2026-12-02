@@ -245,19 +245,7 @@ function ii_area_fiscal(): array
             'Rango autorizado por la DGII (desde, hasta y vencimiento) según la Oficina Virtual.', 'Contabilidad');
     }
 
-    if (ii_tab('ecf_config')) {
-        $c = qOne("SELECT * FROM ecf_config ORDER BY id LIMIT 1") ?: [];
-        $activo = (int) ($c['activo'] ?? 0) === 1;
-        $conCredenciales = trim((string) ($c['usuario'] ?? '')) !== '' || (defined('ECF_USUARIO') && ECF_USUARIO !== '');
-        $rangosE = (int) qVal("SELECT COUNT(*) FROM ncf_secuencias WHERE prefijo = 'E' AND secuencia_hasta > 0");
-        $it[] = ii_item('Facturación electrónica (e-CF) con LUGANIS', $activo ? II_OK : II_FALTA,
-            $activo ? 'Encendida.'
-                : 'Integración hecha y probada contra el ambiente real: E32 y E34 se aceptan con QR. E31, E33, E44 y E45 se detienen en el error 145 de la DGII porque falta su rango autorizado. '
-                  . ($conCredenciales ? 'Las credenciales están cargadas.' : 'Sin credenciales cargadas en el sistema.')
-                  . ' Rangos E cargados: ' . $rangosE . '.',
-            'Pedir a LUGANIS los rangos autorizados de E31, E33, E44 y E45; completar la certificación con la DGII; recibir la URL de producción. Con eso se enciende el e-CF y se fija la fecha de corte.',
-            'Contabilidad y LUGANIS');
-    }
+    if (ii_tab('ecf_config') && function_exists('ecfConfig')) $it[] = ii_item_ecf();
 
     $sinTipo = qCol("SELECT nombre FROM metodos_pago WHERE activo = 1 AND (dgii_tipo_pago IS NULL OR dgii_tipo_pago = 0)");
     $it[] = ii_item('Métodos de pago con su tipo DGII', $sinTipo ? II_PARCIAL : II_OK,
@@ -267,6 +255,71 @@ function ii_area_fiscal(): array
         'Los tres formatos están implementados. Con facturación electrónica cambia lo que hay que declarar en el 607.',
         'Que el contador confirme qué sigue reportando cuando entre el e-CF.', 'Contabilidad');
     return $it;
+}
+
+/**
+ * La facturación electrónica, tal como la deja configurada el sistema.
+ *
+ * Distingue cuatro situaciones porque piden cosas distintas: encendida (revisar
+ * rechazos), lista para producción con el interruptor apagado a propósito (falta
+ * la fecha de corte, que es del negocio), con credenciales solo de pruebas, o
+ * sin credenciales. Las credenciales pueden estar en la base o en
+ * config.local.php: ecfConfig() ya resuelve las dos.
+ */
+function ii_item_ecf(): array
+{
+    $c = ecfConfig();
+    $activo = function_exists('ecfActivo') && ecfActivo();
+    $cred = function_exists('ecfConfigurado') && ecfConfigurado();
+    $prod = ($c['ambiente'] ?? 'stage') === 'produccion';
+
+    $rangos = [];
+    foreach (qAll("SELECT tipo, secuencia_actual, secuencia_hasta, vencimiento FROM ncf_secuencias
+                    WHERE prefijo = 'E' AND activo = 1 AND secuencia_hasta > 0 ORDER BY tipo") as $r) {
+        $vencido = $r['vencimiento'] && $r['vencimiento'] < date('Y-m-d');
+        $agotado = (int) $r['secuencia_actual'] > (int) $r['secuencia_hasta'];
+        $rangos[$r['tipo']] = $r['tipo'] . ' hasta ' . ii_n($r['secuencia_hasta'])
+            . ' (quedan ' . ii_n(max(0, (int) $r['secuencia_hasta'] - (int) $r['secuencia_actual'] + 1)) . ')'
+            . ($r['vencimiento'] ? ', vence ' . date('d/m/Y', strtotime($r['vencimiento'])) : '')
+            . ($vencido ? ' — VENCIDO' : '') . ($agotado ? ' — AGOTADO' : '');
+        if ($vencido || $agotado) unset($rangos[$r['tipo']]);
+    }
+    $txtRangos = $rangos ? 'Rangos autorizados: ' . implode('; ', $rangos) . '.' : 'Sin rangos autorizados cargados.';
+    // E31 crédito fiscal, E32 consumo y E34 nota de crédito (con el e-CF, cada
+    // devolución emite un E34: sin ese rango la devolución sale sin nota fiscal).
+    $faltan = array_values(array_diff(['E31', 'E32', 'E34'], array_keys($rangos)));
+    $pideRangos = $faltan ? 'Rango autorizado de ' . implode(', ', $faltan)
+        . (in_array('E34', $faltan, true) ? ' (E34 es la nota de crédito electrónica: la necesitan las devoluciones)' : '') . '.' : '';
+
+    $titulo = 'Facturación electrónica (e-CF) con LUGANIS';
+    if ($activo) {
+        $doc = ii_tab('ecf_documentos') ? qOne("SELECT COUNT(*) n, COALESCE(SUM(estado = 'aceptado'), 0) ok,
+                    COALESCE(SUM(estado = 'rechazado'), 0) rech, COALESCE(SUM(estado IN ('pendiente', 'enviado', 'error')), 0) cola
+               FROM ecf_documentos WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)") : null;
+        $det = 'Encendida en ambiente de ' . ($prod ? 'producción' : 'PRUEBAS') . '. ' . $txtRangos
+             . ($doc ? ' Últimos 30 días: ' . ii_n($doc['n']) . ' comprobante(s), ' . ii_n($doc['ok']) . ' aceptado(s), '
+                     . ii_n($doc['rech']) . ' rechazado(s), ' . ii_n($doc['cola']) . ' en cola.' : '');
+        $problema = !$prod || $faltan || ($doc && ((int) $doc['rech'] > 0 || (int) $doc['cola'] > 0));
+        return ii_item($titulo, $problema ? II_PARCIAL : II_OK, $det,
+            trim(($pideRangos ? $pideRangos . ' ' : '') . ($doc && (int) $doc['rech'] > 0 ? 'Revisar los rechazados en Finanzas → Facturación electrónica.' : '')),
+            'Contabilidad y LUGANIS');
+    }
+    if ($cred && $prod) {
+        return ii_item($titulo, $faltan && in_array('E32', $faltan, true) ? II_PARCIAL : II_CONFIRMAR,
+            'Configurada para producción: credenciales de LUGANIS cargadas. ' . $txtRangos
+            . ' El interruptor está apagado a propósito: mientras tanto el POS factura con NCF preimpreso.',
+            'Fecha de corte para encenderla (decisión de Dirección y Contabilidad). ' . $pideRangos,
+            'Dirección y Contabilidad');
+    }
+    if ($cred) {
+        return ii_item($titulo, II_PARCIAL,
+            'Credenciales cargadas, pero el ambiente es el de PRUEBAS. ' . $txtRangos,
+            'Credenciales y URL de producción de LUGANIS (las de pruebas no sirven en producción). ' . $pideRangos,
+            'Contabilidad y LUGANIS');
+    }
+    return ii_item($titulo, II_FALTA,
+        'Integración hecha y probada contra el ambiente real de LUGANIS, pero sin credenciales cargadas en este servidor. ' . $txtRangos,
+        'Credenciales de producción de LUGANIS y rangos autorizados por la DGII (E31, E32 y E34 como mínimo).', 'Contabilidad y LUGANIS');
 }
 
 /* ---------- 4. Operación y seguridad ---------- */
@@ -603,7 +656,7 @@ function ii_modulos(): array
         ['Finanzas, contabilidad y DGII', [
             'Ingresos y gastos por categoría, cuentas de banco y caja, conciliación bancaria y activos fijos con depreciación.',
             'Formatos 606, 607 y 608 para la DGII, resumen del IT-1 (ITBIS) y libro diario derivado de las operaciones para el contador.',
-            'Facturación electrónica (e-CF) integrada con LUGANIS: tipos 31, 32, 33, 34, 44 y 45, con cola automática y alertas. Lista para encender cuando la DGII autorice los rangos.',
+            'Facturación electrónica (e-CF) integrada con LUGANIS: tipos 31, 32, 33, 34, 44 y 45, con cola automática, reintentos, QR en el ticket y alertas. Se enciende con un interruptor en la fecha de corte que decida la empresa.',
             'Estado de resultados, flujo de efectivo, cuentas por cobrar y expediente de auditoría.',
         ]],
         ['Dirección', [
@@ -664,7 +717,7 @@ function ii_lista_entrega(array $areas, array $marcas, array $tiendas): array
             $por['Encargadas de marca'][] = ['que' => 'Para la factura de ' . $t['nombre'] . ': ' . implode(', ', $t['faltan']) . '.', 'tema' => 'Factura de ' . $t['nombre'], 'estado' => $t['estado']];
         }
     }
-    $orden = ['Contabilidad', 'Contabilidad y LUGANIS', 'Dirección', 'Encargadas de marca', 'Encargada de L\'Occitane', 'Operaciones', 'Recursos Humanos', 'Administración del sistema'];
+    $orden = ['Contabilidad', 'Contabilidad y LUGANIS', 'Dirección y Contabilidad', 'Dirección', 'Encargadas de marca', 'Encargada de L\'Occitane', 'Operaciones', 'Recursos Humanos', 'Administración del sistema'];
     uksort($por, fn($a, $b) => (array_search($a, $orden, true) === false ? 99 : array_search($a, $orden, true)) <=> (array_search($b, $orden, true) === false ? 99 : array_search($b, $orden, true)));
     return $por;
 }
